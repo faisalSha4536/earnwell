@@ -93,7 +93,6 @@ function FinancialSummary({
       <TradingRecordsSummary
         tradingRecords={tradingRecords}
         todayNet={todayNet}
-        todayKey={todayKey}
       />
       <TransactionSummary transactions={transactions} />
     </div>
