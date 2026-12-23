@@ -15,6 +15,10 @@ const geistMono = Geist_Mono({
 export const metadata: Metadata = {
   title: "Earnwell",
   description: "Track trading profits, savings, and goals with clarity.",
+  icons: {
+    icon: ["/earnwell-icon.png"],
+  },
+  manifest: "/manifest.json",
 };
 
 export default function RootLayout({
