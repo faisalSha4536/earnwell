@@ -11,7 +11,7 @@ create table if not exists public.trading_records (
   created_at timestamptz not null default now(),
   constraint trading_records_record_type_check check (record_type in ('profit', 'loss')),
   constraint trading_records_amount_positive check (amount > 0),
-  constraint trading_records_note_length_check check (note is null or char_length(note) <= 280)
+  constraint trading_records_note_length_check check (note is null or char_length(note) <= 2000)
 );
 
 create index if not exists trading_records_user_date_idx
@@ -54,7 +54,8 @@ create or replace function public.record_trading_result(
   p_record_type text,
   p_amount numeric,
   p_note text default null,
-  p_request_id uuid default gen_random_uuid()
+  p_request_id uuid default gen_random_uuid(),
+  p_client_tz_offset_minutes integer default 0
 )
 returns table (
   record_id uuid,
@@ -102,13 +103,13 @@ begin
     raise exception 'Date is required';
   end if;
 
-  if p_record_date > current_date then
+  if p_record_date > (now() at time zone 'UTC' - make_interval(mins => coalesce(p_client_tz_offset_minutes, 0)))::date then
     raise exception 'Date cannot be in the future';
   end if;
 
-  if v_note is not null and char_length(v_note) > 280 then
+if v_note is not null and char_length(v_note) > 2000 then
     raise exception 'Note is too long';
-  end if;
+end if;
 
   -- Serialize same-request retries/double-submits for this user.
   perform pg_advisory_xact_lock(v_lock_key);
@@ -150,24 +151,24 @@ begin
   end if;
 
   if p_record_type = 'profit' then
-    update public.financial_accounts
-      set total_balance = total_balance + v_amount,
-          savings_balance = savings_balance + v_amount
-    where id = v_account.id
-      and user_id = v_user_id
+    update public.financial_accounts fa
+      set total_balance = fa.total_balance + v_amount,
+          savings_balance = fa.savings_balance + v_amount
+    where fa.id = v_account.id
+      and fa.user_id = v_user_id
     returning * into v_account;
   else
     if v_account.trading_capital < v_amount then
       raise exception 'Loss cannot be greater than available trading capital';
     end if;
 
-    update public.financial_accounts
-      set total_balance = total_balance - v_amount,
-          trading_capital = trading_capital - v_amount
-    where id = v_account.id
-      and user_id = v_user_id
-      and trading_capital >= v_amount
-      and total_balance >= v_amount
+    update public.financial_accounts fa
+      set total_balance = fa.total_balance - v_amount,
+          trading_capital = fa.trading_capital - v_amount
+    where fa.id = v_account.id
+      and fa.user_id = v_user_id
+      and fa.trading_capital >= v_amount
+      and fa.total_balance >= v_amount
     returning * into v_account;
 
     if not found then
@@ -199,4 +200,4 @@ begin
 end;
 $$;
 
-grant execute on function public.record_trading_result(date, text, numeric, text, uuid) to authenticated;
+grant execute on function public.record_trading_result(date, text, numeric, text, uuid, integer) to authenticated;

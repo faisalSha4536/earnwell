@@ -7,8 +7,11 @@ import {
   ArrowUpRight,
   CalendarDays,
   CheckCircle2,
+  Eye,
   Loader2,
   Plus,
+  Trash2,
+  X,
   Wallet,
   PiggyBank,
   TrendingDown,
@@ -18,6 +21,7 @@ import { createClient } from "@/lib/supabase/client";
 import { formatMoney, parseMoneyInput, type FinancialAccount } from "@/lib/finance/account";
 import {
   calculateTradingStats,
+  deleteTradingRecord,
   formatRecordDate,
   friendlyTradingError,
   getTodayDateKey,
@@ -56,6 +60,8 @@ export function TradingRecordsClient({ initialAccount, initialRecords, initialLo
   const [error, setError] = useState<string | null>(initialLoadError);
   const [success, setSuccess] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
+  const [deletingId, setDeletingId] = useState<string | null>(null);
+  const [detailRecord, setDetailRecord] = useState<TradingRecord | null>(null);
   const [requestId, setRequestId] = useState(makeRequestId());
 
   const amount = useMemo(() => parseMoneyInput(amountInput), [amountInput]);
@@ -89,8 +95,8 @@ export function TradingRecordsClient({ initialAccount, initialRecords, initialLo
       return;
     }
     const trimmedNote = note.trim();
-    if (trimmedNote.length > 280) {
-      setError("Note must be 280 characters or less.");
+    if (trimmedNote.length > 2000) {
+      setError("Note must be 2000 characters or less.");
       return;
     }
 
@@ -124,10 +130,41 @@ export function TradingRecordsClient({ initialAccount, initialRecords, initialLo
       setRequestId(makeRequestId());
       router.refresh();
     } catch (err) {
-      const msg = err instanceof Error ? err.message : "Could not save the record.";
+      const msg =
+        err instanceof Error
+          ? err.message
+          : typeof err === "object" && err !== null && "message" in err
+            ? String((err as { message: unknown }).message)
+            : "Could not save the record.";
       setError(friendlyTradingError(msg));
     } finally {
       setSaving(false);
+    }
+  }
+
+  async function handleDelete(record: TradingRecord) {
+    const ok = window.confirm(`Delete this ${record.record_type} record of ${formatMoney(record.amount)}? Balances will be adjusted accordingly.`);
+    if (!ok) return;
+    setError(null);
+    setSuccess(null);
+    setDeletingId(record.id);
+    const supabase = createClient();
+    try {
+      const result = await deleteTradingRecord(supabase, record.id);
+      setAccount((prev) => ({ ...prev, ...result.account, id: prev.id, user_id: prev.user_id }));
+      setRecords((prev) => prev.filter((r) => r.id !== record.id));
+      setSuccess("Record deleted and balances adjusted.");
+      router.refresh();
+    } catch (err) {
+      const msg =
+        err instanceof Error
+          ? err.message
+          : typeof err === "object" && err !== null && "message" in err
+            ? String((err as { message: unknown }).message)
+            : "Could not delete the record.";
+      setError(friendlyTradingError(msg));
+    } finally {
+      setDeletingId(null);
     }
   }
 
@@ -209,9 +246,9 @@ export function TradingRecordsClient({ initialAccount, initialRecords, initialLo
             <div>
               <div className="mb-2 flex items-center justify-between gap-3">
                 <label htmlFor="note" className="block text-[0.78rem] font-medium text-[#D7DDD9]">Note <span className="font-normal text-[#7F8A84]">(optional)</span></label>
-                <span className="text-[0.7rem] text-[#7F8A84]">{note.length}/280</span>
+                <span className="text-[0.7rem] text-[#7F8A84]">{note.length}/2000</span>
               </div>
-              <textarea id="note" rows={3} maxLength={280} placeholder="e.g. EUR/USD morning session" value={note} onChange={(e) => setNote(e.target.value)} className={`${inputClass} resize-none`} />
+              <textarea id="note" rows={3} maxLength={2000} placeholder="e.g. EUR/USD morning session" value={note} onChange={(e) => setNote(e.target.value)} className={`${inputClass} resize-none`} />
             </div>
 
             <button type="submit" disabled={saving} className="inline-flex w-full items-center justify-center gap-2 rounded-xl bg-[#A8DDB8] px-4 py-3 text-[0.9rem] font-semibold text-[#102016] transition-all duration-200 hover:bg-[#B7E4C4] focus-visible:outline-none focus-visible:ring-3 focus-visible:ring-[#A8DDB8]/30 disabled:cursor-not-allowed disabled:opacity-70">
@@ -247,15 +284,77 @@ export function TradingRecordsClient({ initialAccount, initialRecords, initialLo
             ) : (
               <div className="divide-y divide-white/[0.05]">
                 {filtered.map((r) => (
-                  <RecordRow key={r.id} record={r} />
+                  <RecordRow key={r.id} record={r} onView={() => setDetailRecord(r)} onDelete={() => handleDelete(r)} deleting={deletingId === r.id} />
                 ))}
               </div>
             )}
           </div>
         </div>
       </section>
+
+      {detailRecord ? (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/65 p-4" onClick={() => setDetailRecord(null)}>
+          <div role="dialog" aria-modal="true" aria-label="Trade details" onClick={(e) => e.stopPropagation()} style={{ background: "linear-gradient(180deg, rgba(24, 30, 26, 0.96) 0%, rgba(16, 20, 17, 0.98) 100%)" }} className="glass-panel w-full max-w-lg rounded-2xl p-5 sm:p-6">
+            <div className="flex items-start justify-between gap-4">
+              <div>
+                <p className="text-[0.68rem] font-medium tracking-[0.2em] text-[#7F8A84] uppercase">Trade details</p>
+                <h3 className="mt-2 text-[1.35rem] font-semibold tracking-[-0.02em] text-[#F3F5F2]">
+                  {detailRecord.record_type === "profit" ? "Profit" : "Loss"}
+                </h3>
+              </div>
+              <button type="button" onClick={() => setDetailRecord(null)} title="Close" className="rounded-lg p-1.5 text-[#8F9993] transition-colors hover:bg-white/[0.06] hover:text-[#F3F5F2]">
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <p className={["mt-4 text-[2rem] font-semibold tracking-[-0.03em]", detailRecord.record_type === "profit" ? "text-[#8FD8A8]" : "text-[#E07A7A]"].join(" ")}>
+              {detailRecord.record_type === "profit" ? "+" : "-"}
+              {formatMoney(detailRecord.amount)}
+            </p>
+
+            <dl className="mt-5 space-y-3 border-t border-white/[0.07] pt-5 text-[0.85rem]">
+              <div className="flex items-start justify-between gap-4">
+                <dt className="text-[#8F9993]">Date</dt>
+                <dd className="text-right text-[#E6EBE7]">{formatRecordDate(detailRecord.record_date)}</dd>
+              </div>
+              <div className="flex items-start justify-between gap-4">
+                <dt className="text-[#8F9993]">Balance effect</dt>
+                <dd className="text-right text-[#E6EBE7]">{detailRecord.record_type === "profit" ? "Added to savings" : "Deducted from trading capital"}</dd>
+              </div>
+              <div className="flex items-start justify-between gap-4">
+                <dt className="text-[#8F9993]">Saved</dt>
+                <dd className="text-right text-[#E6EBE7]">{formatRecordTimestamp(detailRecord.created_at)}</dd>
+              </div>
+              <div className="border-t border-white/[0.07] pt-3">
+                <dt className="text-[#8F9993]">Note</dt>
+                <dd className="mt-2 max-h-60 overflow-y-auto whitespace-pre-wrap break-words text-[0.88rem] leading-relaxed text-[#D7DDD9]">
+                  {detailRecord.note ? detailRecord.note : "No note"}
+                </dd>
+              </div>
+            </dl>
+
+            <div className="mt-6 flex justify-end">
+              <button type="button" onClick={() => setDetailRecord(null)} className="rounded-xl border border-white/[0.1] bg-white/[0.04] px-4 py-2 text-[0.84rem] font-medium text-[#D7DDD9] transition-colors hover:bg-white/[0.08]">
+                Close
+              </button>
+            </div>
+          </div>
+        </div>
+      ) : null}
     </div>
   );
+}
+
+function formatRecordTimestamp(value: string): string {
+  const d = new Date(value);
+  if (Number.isNaN(d.getTime())) return value;
+  return new Intl.DateTimeFormat("en-US", {
+    month: "short",
+    day: "numeric",
+    year: "numeric",
+    hour: "numeric",
+    minute: "2-digit",
+  }).format(d);
 }
 
 function SummaryCard({ label, value, note, icon: Icon, tone }: { label: string; value: string; note: string; icon: typeof Wallet; tone: "neutral" | "positive" | "negative" }) {
@@ -280,7 +379,7 @@ function SummaryCard({ label, value, note, icon: Icon, tone }: { label: string; 
   );
 }
 
-function RecordRow({ record }: { record: TradingRecord }) {
+function RecordRow({ record, onView, onDelete, deleting }: { record: TradingRecord; onView: () => void; onDelete: () => void; deleting: boolean }) {
   const isProfit = record.record_type === "profit";
   return (
     <div className="flex items-start justify-between gap-4 py-3.5 sm:items-center">
@@ -307,6 +406,16 @@ function RecordRow({ record }: { record: TradingRecord }) {
           {formatMoney(record.amount)}
         </p>
         <p className="mt-1 text-[0.68rem] text-[#7F8A84]">{isProfit ? "To savings" : "From capital"}</p>
+        <div className="mt-1 flex items-center justify-end gap-1">
+          <button type="button" onClick={onView} title="View details" className="inline-flex items-center gap-1 rounded-lg px-2 py-1 text-[0.7rem] font-medium text-[#A6AEA8] transition-colors hover:bg-white/[0.06] hover:text-[#F3F5F2]">
+            <Eye className="h-3.5 w-3.5" />
+            Details
+          </button>
+          <button type="button" onClick={onDelete} disabled={deleting} title="Delete record" className="inline-flex items-center gap-1 rounded-lg px-2 py-1 text-[0.7rem] font-medium text-[#C99A9A] transition-colors hover:bg-[#E07A7A]/[0.08] hover:text-[#F0CACA] disabled:opacity-60">
+            {deleting ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Trash2 className="h-3.5 w-3.5" />}
+            Delete
+          </button>
+        </div>
       </div>
     </div>
   );

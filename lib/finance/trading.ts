@@ -131,9 +131,10 @@ export async function recordTradingResult(
     p_amount: payload.amount,
     p_note: payload.note,
     p_request_id: payload.request_id,
+    p_client_tz_offset_minutes: new Date().getTimezoneOffset(),
   });
 
-  if (error) throw error;
+  if (error) throw new Error(error.message);
   const row = Array.isArray(data) ? data[0] : data;
   if (!row) throw new Error("No result returned from trading record save.");
 
@@ -162,6 +163,31 @@ export async function recordTradingResult(
   return { record, account };
 }
 
+export async function deleteTradingRecord(
+  supabase: SupabaseClient,
+  recordId: string
+): Promise<{ record_id: string; account: FinancialAccount }> {
+  const { data, error } = await supabase.rpc("delete_trading_record", {
+    p_record_id: recordId,
+  });
+
+  if (error) throw new Error(error.message);
+  const row = (Array.isArray(data) ? data[0] : data) as Record<string, unknown> | null;
+  if (!row) throw new Error("No result returned from trading record delete.");
+
+  const account = normalizeFinancialAccount({
+    id: "",
+    user_id: "",
+    total_balance: row.total_balance as number | string,
+    trading_capital: row.trading_capital as number | string,
+    savings_balance: row.savings_balance as number | string,
+    created_at: "",
+    updated_at: "",
+  });
+
+  return { record_id: String(row.record_id), account };
+}
+
 export function friendlyTradingError(message: string): string {
   const m = message.toLowerCase();
   if (m.includes("loss cannot be greater than available trading capital")) {
@@ -175,6 +201,12 @@ export function friendlyTradingError(message: string): string {
   }
   if (m.includes("not authenticated")) {
     return "Your session expired. Please sign in again.";
+  }
+  if (m.includes("trading record not found")) {
+    return "This trading record no longer exists.";
+  }
+  if (m.includes("cannot delete profit")) {
+    return "Cannot delete this profit because the savings balance no longer covers it.";
   }
   return message || "Something went wrong. Please try again.";
 }
